@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Põgenemine Püssist 2026</title>
+
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: sans-serif; background: #1a1a2e; color: #eee; }
+    #map { width: 100vw; height: 100vh; }
+
+    #panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,0.75);
+      border-radius: 8px;
+      padding: 10px 14px;
+      min-width: 180px;
+      max-height: 90vh;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    #panel h2 {
+      font-size: 14px;
+      color: #fff;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #panel h2 .toggle-arrow { font-size: 10px; color: #aaa; transition: transform 0.15s; }
+    #panel.open h2 .toggle-arrow { transform: rotate(90deg); }
+    #panel.open h2 { margin-bottom: 8px; }
+    #participant-list { display: none; }
+    .participant-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .participant-row:hover { background: rgba(255,255,255,0.1); }
+    .dot {
+      width: 12px; height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      border: 1px solid rgba(255,255,255,0.4);
+    }
+    .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+    .speed { font-size: 11px; color: #aaa; margin-left: auto; flex-shrink: 0; }
+
+    #status {
+      position: fixed;
+      bottom: 10px;
+      left: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,0.65);
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      color: #aaa;
+    }
+    #status span { color: #4fc; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <h2><span class="toggle-arrow">▶</span> Participants</h2>
+  <div id="participant-list">Loading…</div>
+</div>
+
+<div id="status">Status: <span id="status-text">connecting…</span></div>
+
+<script>
+// ─── Configuration ────────────────────────────────────────────────────────────
+const HASHLINK = "1ku0uod";          // pogenemine-2026
+const API = "/api/";                 // proxied through proxy.js
+const POLL_INTERVAL_MS = 7000;       // matches sportrec's ui_refresh_interval
+
+// Swap this tile URL for your own custom base map:
+const TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
+// ─── State ────────────────────────────────────────────────────────────────────
+const markers = {};      // device_id → L.circleMarker
+const participants = {}; // device_id → participant info from competitioninfo
+let map;
+
+// ─── Map init ─────────────────────────────────────────────────────────────────
+function initMap(center, bounds) {
+  map = L.map("map").setView([center.lat, center.lon], 10);
+
+  L.tileLayer(TILE_URL, { attribution: TILE_ATTRIBUTION, maxZoom: 19 }).addTo(map);
+
+  if (bounds) {
+    const corners = Object.values(bounds).map(([lat, lon]) => [+lat, +lon]);
+    map.fitBounds(corners, { padding: [40, 40] });
+  }
+}
+
+// ─── Participant panel ────────────────────────────────────────────────────────
+function buildPanel() {
+  const list = document.getElementById("participant-list");
+  list.innerHTML = "";
+  for (const [id, p] of Object.entries(participants)) {
+    const row = document.createElement("div");
+    row.className = "participant-row";
+    row.id = "row-" + id;
+    row.innerHTML = `
+      <div class="dot" style="background:${p.marker_color}"></div>
+      <span class="name">${p.shortname}</span>
+      <span class="speed" id="spd-${id}">–</span>
+    `;
+    row.addEventListener("click", () => {
+      if (markers[id]) map.setView(markers[id].getLatLng(), 14);
+    });
+    list.appendChild(row);
+  }
+}
+
+// ─── Marker update ────────────────────────────────────────────────────────────
+function updateMarker(deviceId, lat, lon, speed) {
+  const p = participants[deviceId];
+  const color = p ? p.marker_color : "#ffffff";
+  const name = p ? p.shortname : deviceId;
+
+  if (markers[deviceId]) {
+    markers[deviceId].setLatLng([lat, lon]);
+  } else {
+    markers[deviceId] = L.circleMarker([lat, lon], {
+      radius: 8,
+      color: "#fff",
+      weight: 1.5,
+      fillColor: color,
+      fillOpacity: 0.9,
+    }).addTo(map).bindTooltip(name, { permanent: false, direction: "top" });
+  }
+
+  // Update speed in panel
+  const spd = document.getElementById("spd-" + deviceId);
+  if (spd) spd.textContent = speed != null ? speed.toFixed(1) + " km/h" : "–";
+}
+
+// ─── Get the most recent position per device ──────────────────────────────────
+function extractLatestPositions(data) {
+  const result = {};
+  for (const [deviceId, positions] of Object.entries(data)) {
+    const timestamps = Object.keys(positions).map(Number).sort((a, b) => b - a);
+    if (timestamps.length === 0) continue;
+    const latest = positions[timestamps[0]];
+    result[deviceId] = {
+      lat: latest.p[0],
+      lon: latest.p[1],
+      speed: latest.s,
+      alt: latest.a,
+      battery: latest.b,
+      ts: timestamps[0],
+    };
+  }
+  return result;
+}
+
+// ─── Polling ─────────────────────────────────────────────────────────────────
+async function pollPositions() {
+  try {
+    const res = await fetch(API + "competitionhistory2/" + HASHLINK + "?live=1");
+    const data = await res.json();
+
+    if (!Array.isArray(data) && typeof data === "object" && Object.keys(data).length > 0) {
+      const positions = extractLatestPositions(data);
+      for (const [deviceId, pos] of Object.entries(positions)) {
+        updateMarker(deviceId, pos.lat, pos.lon, pos.speed);
+      }
+      setStatus("live · " + Object.keys(positions).length + " active");
+    } else {
+      setStatus("waiting for trackers…");
+    }
+  } catch (e) {
+    setStatus("error: " + e.message);
+  }
+}
+
+// ─── Status bar ───────────────────────────────────────────────────────────────
+function setStatus(text) {
+  document.getElementById("status-text").textContent = text;
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+async function boot() {
+  setStatus("fetching competition info…");
+  try {
+    const res = await fetch(API + "competitioninfo/" + HASHLINK + "?n");
+    const data = await res.json();
+    const comp = data.competition;
+
+    // Store participants
+    for (const [id, p] of Object.entries(data.participants || {})) {
+      participants[id] = p;
+    }
+
+    initMap(comp.center, comp.bounds);
+    buildPanel();
+
+    setStatus("ready · polling every " + comp.ui_refresh_interval + "s");
+    await pollPositions();
+    setInterval(pollPositions, POLL_INTERVAL_MS);
+  } catch (e) {
+    setStatus("boot failed: " + e.message);
+  }
+}
+
+document.querySelector("#panel h2").addEventListener("click", () => {
+  document.getElementById("panel").classList.toggle("open");
+  const list = document.getElementById("participant-list");
+  list.style.display = list.style.display === "block" ? "none" : "block";
+});
+
+boot();
+</script>
+</body>
+</html>

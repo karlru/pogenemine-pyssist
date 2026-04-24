@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:sportrec.eu)",
+      "Bash(curl -s \"https://sportrec.eu/gps/competitioninfo/1k0128f?n\")",
+      "WebFetch(domain:github.com)",
+      "Bash(curl -s \"https://sportrec.eu/gps/livedata/1k0128f\")",
+      "Bash(curl -s \"https://sportrec.eu/gps/positions/1k0128f\")",
+      "Bash(curl -s \"https://sportrec.eu/gps/data/1k0128f\")",
+      "WebFetch(domain:raw.githubusercontent.com)"
+    ]
+  }
+}

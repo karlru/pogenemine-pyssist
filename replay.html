@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sportrec Replay</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: sans-serif; background: #1a1a2e; color: #eee; }
+    #map { width: 100vw; height: 100vh; }
+
+    #panel {
+      position: fixed;
+      top: 10px;
+      right: 10px;
+      z-index: 1000;
+      background: rgba(0,0,0,0.75);
+      border-radius: 8px;
+      padding: 10px 14px;
+      min-width: 180px;
+      max-height: 60vh;
+      overflow-y: auto;
+      font-size: 13px;
+    }
+    #panel h2 {
+      font-size: 14px;
+      color: #fff;
+      cursor: pointer;
+      user-select: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #panel h2 .toggle-arrow { font-size: 10px; color: #aaa; transition: transform 0.15s; }
+    #panel.open h2 .toggle-arrow { transform: rotate(90deg); }
+    #panel.open h2 { margin-bottom: 8px; }
+    #participant-list { display: none; }
+    .participant-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 3px 0;
+      cursor: pointer;
+      border-radius: 4px;
+    }
+    .participant-row:hover { background: rgba(255,255,255,0.1); }
+    .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.4); }
+    .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+    .speed { font-size: 11px; color: #aaa; margin-left: auto; flex-shrink: 0; }
+
+    #controls {
+      position: fixed;
+      bottom: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      background: rgba(0,0,0,0.75);
+      border-radius: 8px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      min-width: 420px;
+    }
+    #controls button {
+      background: #333;
+      border: 1px solid #555;
+      color: #eee;
+      border-radius: 5px;
+      padding: 4px 10px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    #controls button:hover { background: #444; }
+    #time-display { color: #4fc; font-variant-numeric: tabular-nums; min-width: 140px; }
+    #progress {
+      flex: 1;
+      height: 6px;
+      background: #333;
+      border-radius: 3px;
+      cursor: pointer;
+      position: relative;
+    }
+    #progress-bar {
+      height: 100%;
+      background: #4fc;
+      border-radius: 3px;
+      width: 0%;
+      pointer-events: none;
+    }
+    #speed-label { color: #aaa; white-space: nowrap; }
+    #status-text { color: #aaa; font-size: 11px; }
+
+    #hashlink-form {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 2000;
+      background: rgba(0,0,0,0.9);
+      border: 1px solid #444;
+      border-radius: 10px;
+      padding: 24px 28px;
+      font-size: 14px;
+      text-align: center;
+    }
+    #hashlink-form h2 { margin-bottom: 12px; color: #fff; }
+    #hashlink-form p { color: #aaa; font-size: 12px; margin-bottom: 14px; }
+    #hashlink-form input {
+      background: #222; border: 1px solid #555; color: #fff;
+      border-radius: 5px; padding: 6px 10px; font-size: 14px; width: 200px;
+    }
+    #hashlink-form button {
+      background: #2a7; border: none; color: #fff;
+      border-radius: 5px; padding: 7px 18px; cursor: pointer; font-size: 14px; margin-left: 8px;
+    }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <h2><span class="toggle-arrow">▶</span> Participants</h2>
+  <div id="participant-list">–</div>
+</div>
+
+<div id="controls" style="display:none">
+  <button id="btn-play">⏸</button>
+  <span id="time-display">–</span>
+  <div id="progress"><div id="progress-bar"></div></div>
+  <span id="speed-label">60×</span>
+  <button id="btn-slower">–</button>
+  <button id="btn-faster">+</button>
+  <span id="status-text"></span>
+</div>
+
+<!-- Hashlink input shown if none provided -->
+<div id="hashlink-form">
+  <h2>Sportrec Replay</h2>
+  <p>Enter the hashlink for a past event.<br>e.g. <code>1k0128f</code> (Põgenemine 2025)</p>
+  <form id="hl-form" style="display:flex;gap:6px;justify-content:center">
+    <input id="hl-input" type="text" placeholder="hashlink" value="1k0128f" />
+    <button type="submit">Load</button>
+  </form>
+</div>
+
+<script>
+const API = "/api/";
+const TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+
+// ─── State ────────────────────────────────────────────────────────────────────
+const markers = {};
+const participants = {};
+let map;
+
+// Replay state
+let allEvents = [];    // [{ts, deviceId, lat, lon, speed}] sorted by ts
+let raceStart = 0;     // first timestamp in data (ms)
+let raceEnd = 0;       // last timestamp in data (ms)
+let simTime = 0;       // current simulated time (ms)
+let speed = 60;        // replay speed multiplier
+let playing = true;
+let rafId = null;
+let lastRealTime = null;
+
+// ─── Map ─────────────────────────────────────────────────────────────────────
+function initMap(center, bounds) {
+  map = L.map("map").setView([center.lat, center.lon], 10);
+  L.tileLayer(TILE_URL, { attribution: TILE_ATTRIBUTION, maxZoom: 19 }).addTo(map);
+  if (bounds) {
+    const corners = Object.values(bounds).map(([lat, lon]) => [+lat, +lon]);
+    map.fitBounds(corners, { padding: [40, 40] });
+  }
+}
+
+// ─── Panel ────────────────────────────────────────────────────────────────────
+function buildPanel() {
+  const list = document.getElementById("participant-list");
+  list.innerHTML = "";
+  for (const [id, p] of Object.entries(participants)) {
+    const row = document.createElement("div");
+    row.className = "participant-row";
+    row.id = "row-" + id;
+    row.innerHTML = `
+      <div class="dot" style="background:${p.marker_color}"></div>
+      <span class="name">${p.shortname}</span>
+      <span class="speed" id="spd-${id}">–</span>
+    `;
+    row.addEventListener("click", () => {
+      if (markers[id]) map.setView(markers[id].getLatLng(), 14);
+    });
+    list.appendChild(row);
+  }
+}
+
+// ─── Marker ──────────────────────────────────────────────────────────────────
+function updateMarker(deviceId, lat, lon, speed) {
+  const p = participants[deviceId];
+  const color = p ? p.marker_color : "#ffffff";
+  const name = p ? p.shortname : deviceId;
+
+  if (markers[deviceId]) {
+    markers[deviceId].setLatLng([lat, lon]);
+  } else {
+    markers[deviceId] = L.circleMarker([lat, lon], {
+      radius: 8, color: "#fff", weight: 1.5, fillColor: color, fillOpacity: 0.9,
+    }).addTo(map).bindTooltip(name, { permanent: false, direction: "top" });
+  }
+
+  const spd = document.getElementById("spd-" + deviceId);
+  if (spd) spd.textContent = speed != null ? speed.toFixed(1) + " km/h" : "–";
+}
+
+// ─── Build event list from full history ───────────────────────────────────────
+function buildEventList(historyData) {
+  const events = [];
+  for (const [deviceId, positions] of Object.entries(historyData)) {
+    for (const [tsStr, pos] of Object.entries(positions)) {
+      events.push({
+        ts: Number(tsStr),
+        deviceId,
+        lat: pos.p[0],
+        lon: pos.p[1],
+        speed: pos.s,
+      });
+    }
+  }
+  events.sort((a, b) => a.ts - b.ts);
+  return events;
+}
+
+// ─── Replay loop ─────────────────────────────────────────────────────────────
+// eventCursor points to the next event we haven't yet processed
+let eventCursor = 0;
+
+function replayTick(realNow) {
+  if (!playing) { lastRealTime = null; rafId = requestAnimationFrame(replayTick); return; }
+
+  if (lastRealTime === null) lastRealTime = realNow;
+  const realDelta = realNow - lastRealTime;
+  lastRealTime = realNow;
+
+  simTime = Math.min(simTime + realDelta * speed, raceEnd);
+
+  // Emit all events up to simTime
+  while (eventCursor < allEvents.length && allEvents[eventCursor].ts <= simTime) {
+    const ev = allEvents[eventCursor];
+    updateMarker(ev.deviceId, ev.lat, ev.lon, ev.speed);
+    eventCursor++;
+  }
+
+  // Update UI
+  const elapsed = (simTime - raceStart) / 1000;
+  const h = Math.floor(elapsed / 3600).toString().padStart(2, "0");
+  const m = Math.floor((elapsed % 3600) / 60).toString().padStart(2, "0");
+  const s = Math.floor(elapsed % 60).toString().padStart(2, "0");
+  document.getElementById("time-display").textContent = `+${h}:${m}:${s}`;
+
+  const pct = raceEnd > raceStart ? ((simTime - raceStart) / (raceEnd - raceStart)) * 100 : 0;
+  document.getElementById("progress-bar").style.width = pct.toFixed(2) + "%";
+
+  const active = Object.keys(markers).length;
+  document.getElementById("status-text").textContent = `${active} trackers visible`;
+
+  if (simTime >= raceEnd) {
+    playing = false;
+    document.getElementById("btn-play").textContent = "▶";
+    document.getElementById("status-text").textContent = "replay complete";
+    return;
+  }
+
+  rafId = requestAnimationFrame(replayTick);
+}
+
+// ─── Progress bar scrubbing ───────────────────────────────────────────────────
+document.getElementById("progress").addEventListener("click", (e) => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  const frac = (e.clientX - rect.left) / rect.width;
+  simTime = raceStart + frac * (raceEnd - raceStart);
+  eventCursor = 0;
+  // Reset all markers so they reappear correctly from the new position
+  for (const [id, marker] of Object.entries(markers)) {
+    map.removeLayer(marker);
+    delete markers[id];
+  }
+  lastRealTime = null;
+  if (!playing) {
+    playing = true;
+    document.getElementById("btn-play").textContent = "⏸";
+    rafId = requestAnimationFrame(replayTick);
+  }
+});
+
+// ─── Controls ─────────────────────────────────────────────────────────────────
+document.getElementById("btn-play").addEventListener("click", () => {
+  if (simTime >= raceEnd) {
+    // Restart
+    simTime = raceStart;
+    eventCursor = 0;
+    for (const [id, marker] of Object.entries(markers)) { map.removeLayer(marker); delete markers[id]; }
+    playing = true;
+  } else {
+    playing = !playing;
+  }
+  document.getElementById("btn-play").textContent = playing ? "⏸" : "▶";
+  lastRealTime = null;
+});
+
+document.getElementById("btn-slower").addEventListener("click", () => {
+  speed = Math.max(1, speed / 2);
+  document.getElementById("speed-label").textContent = speed + "×";
+});
+
+document.getElementById("btn-faster").addEventListener("click", () => {
+  speed = Math.min(3600, speed * 2);
+  document.getElementById("speed-label").textContent = speed + "×";
+});
+
+// ─── Load event by hashlink ───────────────────────────────────────────────────
+async function loadEvent(hashlink) {
+  document.getElementById("status-text").textContent = "loading…";
+
+  const [infoRes, histRes] = await Promise.all([
+    fetch(API + "competitioninfo/" + hashlink + "?n"),
+    fetch(API + "competitionhistory2/" + hashlink),
+  ]);
+  const infoData = await infoRes.json();
+  const histData = await histRes.json();
+
+  const comp = infoData.competition;
+  document.title = comp.title + " — Replay";
+  document.querySelector("#panel h2").textContent = comp.title;
+
+  for (const [id, p] of Object.entries(infoData.participants || {})) {
+    participants[id] = p;
+  }
+
+  allEvents = buildEventList(histData);
+  if (allEvents.length === 0) throw new Error("No position data in history");
+
+  raceStart = allEvents[0].ts;
+  raceEnd   = allEvents[allEvents.length - 1].ts;
+  simTime   = raceStart;
+  eventCursor = 0;
+
+  initMap(comp.center, comp.bounds);
+  buildPanel();
+
+  document.getElementById("controls").style.display = "flex";
+  document.getElementById("speed-label").textContent = speed + "×";
+
+  rafId = requestAnimationFrame(replayTick);
+}
+
+// ─── Hashlink form ────────────────────────────────────────────────────────────
+document.querySelector("#panel h2").addEventListener("click", () => {
+  document.getElementById("panel").classList.toggle("open");
+  const list = document.getElementById("participant-list");
+  list.style.display = list.style.display === "block" ? "none" : "block";
+});
+
+document.getElementById("hl-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const hl = document.getElementById("hl-input").value.trim();
+  if (!hl) return;
+  document.getElementById("hashlink-form").style.display = "none";
+  try {
+    await loadEvent(hl);
+  } catch (err) {
+    document.getElementById("status-text").textContent = "error: " + err.message;
+    document.getElementById("hashlink-form").style.display = "block";
+  }
+});
+</script>
+</body>
+</html>
