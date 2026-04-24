@@ -176,6 +176,12 @@
       border-color: #fff;
       font-size: 13px;
     }
+
+    /* ── Leaflet control safe-area offsets (iOS Dynamic Island) ── */
+    .leaflet-top    { top:    env(safe-area-inset-top,    0px); }
+    .leaflet-bottom { bottom: env(safe-area-inset-bottom, 0px); }
+    .leaflet-left   { left:   env(safe-area-inset-left,   0px); }
+    .leaflet-right  { right:  env(safe-area-inset-right,  0px); }
   </style>
 </head>
 <body>
