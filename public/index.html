@@ -171,11 +171,6 @@
       display: inline-block;
       transform: translate(-50%, -50%);
     }
-    .poi-icon.special {
-      background: rgba(255,140,0,0.85);
-      border-color: #fff;
-      font-size: 13px;
-    }
 
     /* ── Leaflet control safe-area offsets (iOS Dynamic Island) ── */
     .leaflet-top    { top:    env(safe-area-inset-top,    0px); }
@@ -265,10 +260,9 @@ async function loadGpx() {
   const wpts = geoJson.features.filter(f => f.geometry.type === "Point");
   for (const wpt of wpts) {
     const name   = wpt.properties?.name || "";
-    const isSpecial = /start|finish|lõpp|algus/i.test(name);
     const icon = L.divIcon({
       className: "",
-      html: `<div class="poi-icon${isSpecial ? " special" : ""}">${isSpecial ? (name.length < 8 ? name : "⚑") : "·"} ${name}</div>`,
+      html: `<div class="poi-icon">${name}</div>`,
       iconSize: [0, 0],
       iconAnchor: [0, 0],
     });
