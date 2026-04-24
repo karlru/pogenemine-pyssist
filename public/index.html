@@ -111,7 +111,6 @@
       transition: background 0.15s;
     }
     #btn-locate.active   { background: rgba(30,100,255,0.85); }
-    #btn-locate.follow   { background: rgba(30,180,100,0.85); }
     #btn-locate:active   { opacity: 0.75; }
 
     /* ── Pulsing self-location dot ─────────────────────────── */
@@ -409,7 +408,6 @@ function onGeoSuccess(pos) {
     selfAccCircle.setRadius(accuracy);
   }
 
-  if (locateMode === "follow") map.setView([lat, lon]);
 }
 
 function onGeoError(err) {
@@ -421,21 +419,19 @@ function onGeoError(err) {
 function setLocateMode(mode) {
   locateMode = mode;
   const btn = document.getElementById("btn-locate");
-  btn.classList.toggle("active",  mode === "on");
-  btn.classList.toggle("follow",  mode === "follow");
+  btn.classList.toggle("active", mode === "on");
 
   if (mode === "off") {
     stopGeoWatch();
     if (selfMarker)    { selfMarker.remove();    selfMarker    = null; }
     if (selfAccCircle) { selfAccCircle.remove(); selfAccCircle = null; }
-  } else if (mode === "on" || mode === "follow") {
+  } else {
     startGeoWatch();
   }
 }
 
 document.getElementById("btn-locate").addEventListener("click", () => {
-  const next = { off: "follow", follow: "on", on: "off" };
-  setLocateMode(next[locateMode]);
+  setLocateMode(locateMode === "off" ? "on" : "off");
 });
 
 // ─── Wake Lock ────────────────────────────────────────────────────────────────
