@@ -74,6 +74,30 @@
     .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; border: 1px solid rgba(255,255,255,0.4); }
     .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
     .speed { font-size: 11px; color: #aaa; margin-left: auto; flex-shrink: 0; }
+    .participant-row input[type="checkbox"] {
+      flex-shrink: 0;
+      margin-right: 2px;
+      accent-color: #f90;
+      cursor: pointer;
+      width: 16px;
+      height: 16px;
+    }
+    .participant-row.hidden-participant .name,
+    .participant-row.hidden-participant .speed,
+    .participant-row.hidden-participant .dot { opacity: 0.4; }
+    #btn-select-all {
+      display: block;
+      width: 100%;
+      margin-bottom: 6px;
+      padding: 4px 0;
+      background: rgba(255,255,255,0.1);
+      color: #ddd;
+      border: 1px solid rgba(255,255,255,0.2);
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 0.8em;
+    }
+    #btn-select-all:hover { background: rgba(255,255,255,0.2); }
 
     /* ── Status bar ────────────────────────────────────────── */
     #status {
@@ -180,8 +204,9 @@ const TILE_URL         = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const TILE_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 // ─── State ────────────────────────────────────────────────────────────────────
-const markers      = {};
-const participants = {};
+const markers        = {};
+const participants   = {};
+const visibilityState = {};
 let map;
 let pollTimer      = null;
 let errorStreak    = 0;
@@ -246,20 +271,75 @@ async function loadGpx() {
 }
 
 // ─── Participant panel ────────────────────────────────────────────────────────
+function updateSelectAllBtn() {
+  const btn = document.getElementById("btn-select-all");
+  if (!btn) return;
+  const allOn = Object.keys(participants).every(id => visibilityState[id]);
+  btn.textContent = allOn ? "Deselect All" : "Select All";
+}
+
+function toggleParticipant(id) {
+  visibilityState[id] = !visibilityState[id];
+  if (markers[id]) {
+    if (visibilityState[id]) markers[id].addTo(map);
+    else markers[id].remove();
+  }
+  const row = document.getElementById("row-" + id);
+  if (row) row.classList.toggle("hidden-participant", !visibilityState[id]);
+  const cb = document.getElementById("cb-" + id);
+  if (cb) cb.checked = visibilityState[id];
+  updateSelectAllBtn();
+}
+
+function setAllVisibility(visible) {
+  for (const id of Object.keys(participants)) {
+    visibilityState[id] = visible;
+    if (markers[id]) {
+      if (visible) markers[id].addTo(map);
+      else markers[id].remove();
+    }
+    const row = document.getElementById("row-" + id);
+    if (row) row.classList.toggle("hidden-participant", !visible);
+    const cb = document.getElementById("cb-" + id);
+    if (cb) cb.checked = visible;
+  }
+  updateSelectAllBtn();
+}
+
 function buildPanel() {
   const list = document.getElementById("participant-list");
   list.innerHTML = "";
+
+  const btn = document.createElement("button");
+  btn.id = "btn-select-all";
+  btn.addEventListener("click", () => {
+    const allOn = Object.keys(participants).every(id => visibilityState[id]);
+    setAllVisibility(!allOn);
+  });
+  list.appendChild(btn);
+  updateSelectAllBtn();
+
   for (const [id, p] of Object.entries(participants)) {
     const row = document.createElement("div");
     row.className = "participant-row";
     row.id = "row-" + id;
+    if (!visibilityState[id]) row.classList.add("hidden-participant");
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.id = "cb-" + id;
+    cb.checked = !!visibilityState[id];
+    cb.addEventListener("click", e => { e.stopPropagation(); toggleParticipant(id); });
+
     row.innerHTML = `
       <div class="dot" style="background:${p.marker_color}"></div>
       <span class="name">${p.shortname}</span>
       <span class="speed" id="spd-${id}">–</span>
     `;
+    row.prepend(cb);
+
     row.addEventListener("click", () => {
-      if (markers[id]) map.setView(markers[id].getLatLng(), 14);
+      if (markers[id] && markers[id]._map) map.setView(markers[id].getLatLng(), 14);
     });
     list.appendChild(row);
   }
@@ -269,14 +349,18 @@ function buildPanel() {
 function updateMarker(deviceId, lat, lon, speed) {
   const p     = participants[deviceId];
   const color = p ? p.marker_color : "#ffffff";
-  const name  = p ? p.shortname : deviceId;
+  const name  = p ? p.shortname    : deviceId;
+  const vis   = visibilityState[deviceId] !== false;
 
   if (markers[deviceId]) {
     markers[deviceId].setLatLng([lat, lon]);
+    if (vis && !markers[deviceId]._map) markers[deviceId].addTo(map);
+    else if (!vis && markers[deviceId]._map) markers[deviceId].remove();
   } else {
     markers[deviceId] = L.circleMarker([lat, lon], {
       radius: 8, color: "#fff", weight: 1.5, fillColor: color, fillOpacity: 0.9,
-    }).addTo(map).bindTooltip(name, { permanent: false, direction: "top" });
+    }).bindTooltip(name, { permanent: false, direction: "top" });
+    if (vis) markers[deviceId].addTo(map);
   }
 
   const spd = document.getElementById("spd-" + deviceId);
@@ -470,6 +554,14 @@ async function boot() {
 
     for (const [id, p] of Object.entries(data.participants || {})) {
       participants[id] = p;
+    }
+
+    const allIds   = Object.keys(participants);
+    const defaultId = allIds.find(id =>
+      (participants[id].shortname || "").toLowerCase().includes("ruul")
+    );
+    for (const id of allIds) {
+      visibilityState[id] = defaultId ? id === defaultId : true;
     }
 
     initMap(comp.center, comp.bounds);
